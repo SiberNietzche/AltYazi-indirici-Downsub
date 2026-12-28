@@ -189,5 +189,46 @@ class DualPlaylistTests(unittest.TestCase):
         self.engine.download.assert_called_once_with("v1", "manual:en", "srt", Path("out"), None)
 
 
+class SignInTests(unittest.TestCase):
+    BOT = "[youtube] Sign in to confirm you\u2019re not a bot. Use --cookies"
+    EMPTY = {"title": "x", "formats": []}
+
+    def open(self, *answers):
+        """Her deneme için (uyarı, bilgi) alır; sonucu ve kullanılan istemcileri döndürür."""
+        clients, queue = [], list(answers)
+
+        class Fake:
+            def __init__(self, options):
+                self.logger = options["logger"]
+                clients.append(options.get("extractor_args", {}).get("youtube", {}).get("player_client"))
+
+            def extract_info(self, url, download):
+                warning, info = queue.pop(0)
+                if warning:
+                    self.logger.warning(warning)
+                return info
+
+            def close(self):
+                pass
+
+        with mock.patch("altyazi.engine.yt_dlp.YoutubeDL", Fake):
+            try:
+                return len(Engine().open("https://www.youtube.com/watch?v=x")["tracks"]), clients
+            except EngineError as error:
+                return error.code, clients
+
+    def test_bot_check_falls_back_to_the_embedded_player(self):
+        self.assertEqual(self.open((self.BOT, self.EMPTY), (None, INFO)), (4, [None, ["web_embedded"]]))
+
+    def test_bot_check_is_reported_instead_of_no_subtitles(self):
+        self.assertEqual(self.open((self.BOT, self.EMPTY), (self.BOT, self.EMPTY))[0], "bot_check")
+
+    def test_age_check_is_reported(self):
+        self.assertEqual(self.open(("Sign in to confirm your age.", self.EMPTY)), ("login_required", [None]))
+
+    def test_video_without_subtitles_is_not_an_error(self):
+        self.assertEqual(self.open((None, {"title": "x", "formats": [{}]})), (0, [None]))
+
+
 if __name__ == "__main__":
     unittest.main()

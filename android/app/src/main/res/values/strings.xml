@@ -2,4 +2,6 @@
 <resources>
     <string name="app_name">Altyazı İndirici</string>
     <string name="start_failed">Altyazı motoru başlatılamadı. Uygulamayı kapatıp yeniden açın.</string>
+    <string name="speech_channel">Sesten altyazı</string>
+    <string name="speech_running">Sesten altyazı oluşturuluyor</string>
 </resources>

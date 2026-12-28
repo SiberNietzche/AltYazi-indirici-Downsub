@@ -122,6 +122,7 @@ public class MainActivity extends Activity {
     private void startEngine() {
         try {
             if (!Python.isStarted()) Python.start(new AndroidPlatform(getApplicationContext()));
+            SpeechEngine.init(getApplicationContext());
             File data = new File(getFilesDir(), "config");
             File downloads = downloadFolder();
             String url = Python.getInstance().getModule("altyazi.android")

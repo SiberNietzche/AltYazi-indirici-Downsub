@@ -48,6 +48,18 @@ class GroupingTests(unittest.TestCase):
         self.assertTrue(all(translate._words(g.text) <= translate.MAX_GROUP_WORDS for g in groups))
         self.assertEqual([i for g in groups for i in range(g.start, g.end + 1)], list(range(10)))
 
+    def test_abbreviations_do_not_end_sentences(self):
+        for first in ("I spoke with Dr.", "said Mrs.", "Bugün Prof.", "das ist z. B."):
+            groups = translate.sentence_groups([Cue(0, 1000, first), Cue(1000, 2000, "Smith came.")])
+            self.assertEqual([(g.start, g.end) for g in groups], [(0, 1)], first)
+
+    def test_ordinary_words_and_pauses_still_end_sentences(self):
+        for first in ("books, pens, etc.", "defter, kalem vb.", "these are items."):
+            groups = translate.sentence_groups([Cue(0, 1000, first), Cue(1000, 2000, "Next one.")])
+            self.assertEqual(len(groups), 2, first)
+        paused = translate.sentence_groups([Cue(0, 1000, "with Dr."), Cue(3000, 4000, "Smith")])
+        self.assertEqual(len(paused), 2)
+
 
 class SplitTests(unittest.TestCase):
     def test_split_follows_original_lengths(self):

@@ -31,6 +31,11 @@ MAX_BATCH_CHARS = 3500  # Tek istekte gönderilen en fazla metin
 REQUEST_GAP = 1.0  # İstekler arası bekleme (saniye)
 LIMIT_DELAYS = (5, 15)  # Google 429/503 verirse bekleme süreleri
 _SENTENCE_END = re.compile(r"[.!?…。！？][\"'”’」』》】)）\]]?\s*$")
+# Ardından hep bir şey gelen kısaltmalar: satır bunlarla bitse de cümle bitmemiştir. "vb.", "etc."
+# gibi cümleyi de bitirebilenler bilerek alınmadı. Fikir: erdemozkan/vlc-live-subs (MIT), sentence.rs.
+_ABBREVIATION = re.compile(
+    r"(?<![\w.])(?:dr|mr|mrs|ms|prof|doç|av|sn|örn|bkz|st|vs|nr|ca|bzw|z\.\s?b|d\.\s?h)\.\s*$", re.IGNORECASE
+)
 _NO_SPACE = re.compile(r"[぀-ヿ㐀-鿿가-힯฀-๿]")
 # YouTube dil kodlarından Google Çeviri kodlarına
 _CODES = {"zh-Hans": "zh-CN", "zh-Hant": "zh-TW", "zh": "zh-CN", "fil": "tl", "he": "iw", "jv": "jw"}
@@ -81,6 +86,10 @@ def _words(text: str) -> int:
     return len(text.split())
 
 
+def _ends_sentence(text: str) -> bool:
+    return bool(_SENTENCE_END.search(text)) and not _ABBREVIATION.search(text)
+
+
 def sentence_groups(cues: list[Cue]) -> list[Group]:
     """Satırları cümlelere birleştirir: sessizlik, cümle sonu işareti ya da uzunluk sınırı keser."""
     groups: list[Group] = []
@@ -92,7 +101,7 @@ def sentence_groups(cues: list[Cue]) -> list[Group]:
         chars += len(texts[i]) + 1
         last = i == len(cues) - 1
         pause = float("inf") if last else cues[i + 1].start - cues[i].end
-        if last or pause > PAUSE_BREAK_MS or _SENTENCE_END.search(texts[i]):
+        if last or pause > PAUSE_BREAK_MS or _ends_sentence(texts[i]):
             cut = i
         else:
             if pause > best_pause:

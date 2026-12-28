@@ -51,6 +51,10 @@ def _exit_when_stdin_closes() -> None:
 
 
 def main() -> int:
+    if "--speech-worker" in sys.argv[1:]:  # Ses tanıma süreci (bkz. speech.py)
+        from .speech_worker import run
+
+        return run()
     stdin = sys.stdin  # _guard_streams öncesi: pencereli exe'de None olabilir
     _guard_streams()
     _extend_path()

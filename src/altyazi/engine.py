@@ -24,6 +24,7 @@ _MAX_PLAYLIST_ITEMS = 500
 _CACHE_SIZE = 30
 _FIRST_TRY_DELAYS = (5, 15, None)  # 429 yanıtında bekleme süreleri (saniye)
 _AFTER_REFRESH_DELAYS = (5, None)
+_AUDIO_DELAYS = (1, 3, None)  # Ses indirilirken 403 yanıtında bekleme süreleri
 
 
 class EngineError(Exception):
@@ -56,6 +57,27 @@ class _SilentLogger:
         pass
 
 
+class _SignInLogger(_SilentLogger):
+    """yt-dlp'nin yalnızca uyarı olarak bildirdiği "oturum açın" yanıtını yakalar.
+
+    ignore_no_formats_error yüzünden bu durumda hata yükselmez; bilgiler boş gelir ve video
+    altyazısızmış gibi görünür.
+    """
+
+    def __init__(self) -> None:
+        self.message = ""
+
+    def warning(self, msg):
+        if "Sign in to confirm" in msg:
+            self.message = msg
+
+    error = warning
+
+
+def _bot_check(message: str) -> bool:
+    return "Sign in to confirm" in message and "a bot" in message
+
+
 def _options(**extra) -> dict:
     options = {
         "quiet": True,
@@ -85,6 +107,8 @@ def _friendly_error(exc: Exception) -> EngineError:
         return EngineError("unsupported_url")
     if "HTTP Error 404" in message:
         return EngineError("not_found", retryable=True)
+    if _bot_check(message):
+        return EngineError("bot_check")
     if "Sign in" in message or "login" in message.lower():
         return EngineError("login_required")
     return EngineError("source_error", retryable=True, detail=message[:400] or type(exc).__name__)
@@ -168,7 +192,23 @@ class Engine:
 
     # Bilgi alma ---------------------------------------------------------
     def _extract(self, url: str) -> tuple[yt_dlp.YoutubeDL, dict]:
-        ydl = yt_dlp.YoutubeDL(_options())
+        ydl, info, refused = self._extract_once(url)
+        if not refused:
+            return ydl, info
+        ydl.close()
+        # YouTube bazı ağlara (çoğunlukla VPN) "bot olmadığınızı doğrulayın" yanıtı verir. Gömülü
+        # oynatıcı aynı ağda altyazıları çoğunlukla yine de verir.
+        if _bot_check(refused):
+            ydl, info, _ = self._extract_once(url, extractor_args={"youtube": {"player_client": ["web_embedded"]}})
+            if _build_tracks(info):
+                return ydl, info
+            ydl.close()
+        raise _friendly_error(Exception(refused))
+
+    def _extract_once(self, url: str, **extra) -> tuple[yt_dlp.YoutubeDL, dict, str]:
+        """Bilgileri alır; altyazı gelmediyse ve site oturum istediyse sitenin iletisini de verir."""
+        logger = _SignInLogger()
+        ydl = yt_dlp.YoutubeDL(_options(logger=logger, **extra))
         try:
             info = ydl.extract_info(url, download=False)
         except Exception as exc:  # yt-dlp birçok özel hata türü yükseltir
@@ -177,7 +217,8 @@ class Engine:
         if not info:
             ydl.close()
             raise EngineError("no_info")
-        return ydl, info
+        empty = info.get("_type") not in {"playlist", "multi_video"} and not info.get("formats") and not _build_tracks(info)
+        return ydl, info, logger.message if empty else ""
 
     def open(self, url: str) -> dict:
         url = validate_url(url)
@@ -196,7 +237,9 @@ class Engine:
         ydl, info = self._extract(session.url)
         with session.lock:
             old = session.ydl
-            session.ydl, session.info, session.tracks = ydl, info, _build_tracks(info)
+            # Sesten oluşturulan altyazılar kaynak sitede yoktur; tazelemede kaybolmamalı.
+            speech = {key: track for key, track in session.tracks.items() if track["kind"] == "speech"}
+            session.ydl, session.info, session.tracks = ydl, info, {**_build_tracks(info), **speech}
             old.close()
         return self._describe(session)
 
@@ -237,6 +280,56 @@ class Engine:
         if session is None:
             raise EngineError("session_missing")
         return session
+
+    # Sesten altyazı (bkz. speech.py) -------------------------------------
+    def speech_info(self, session_id: str) -> dict:
+        info = self._session(session_id).info
+        return {
+            "is_playlist": info.get("_type") in {"playlist", "multi_video"},
+            "live": bool(info.get("is_live")) or info.get("live_status") == "is_upcoming",
+            "duration": info.get("duration"),
+        }
+
+    def download_audio(
+        self, session_id: str, folder: Path, progress: Callable[[int, int], None], cancel: threading.Event
+    ) -> Path:
+        """Videonun sesini (ayrı ses yoksa en küçük videoyu) klasöre indirir. ffmpeg gerekmez."""
+        session = self._session(session_id)
+
+        def hook(state: dict) -> None:
+            if cancel.is_set():
+                raise yt_dlp.utils.DownloadCancelled
+            total = state.get("total_bytes") or state.get("total_bytes_estimate") or 0
+            progress(int(state.get("downloaded_bytes") or 0), int(total))
+
+        options = _options(
+            skip_download=False, ignore_no_formats_error=False, format="ba[abr<=130]/ba/w/b", fixup="never",
+            outtmpl={"default": str(folder / "ses.%(ext)s")}, progress_hooks=[hook],
+        )
+        # YouTube ses adresini ara sıra 403 ile geri çevirir; yeniden alınan adres çoğunlukla çalışır.
+        for delay in _AUDIO_DELAYS:
+            try:
+                with yt_dlp.YoutubeDL(options) as ydl:
+                    ydl.extract_info(session.url, download=True)
+                break
+            except Exception as exc:
+                if "HTTP Error 403" not in str(exc) or delay is None or cancel.wait(delay):
+                    raise _friendly_error(exc) from exc
+        files = [path for path in folder.iterdir() if path.is_file() and path.stat().st_size]
+        if not files:
+            raise EngineError("speech_no_audio")
+        return max(files, key=lambda path: path.stat().st_size)
+
+    def add_speech(self, session_id: str, lang: str, cues: list[subs.Cue]) -> dict:
+        """Sesten oluşturulan altyazıyı öteki diller gibi indirilebilir bir iz olarak ekler."""
+        session = self._session(session_id)
+        key = f"speech:{lang}"
+        with session.lock:
+            session.tracks[key] = {
+                "key": key, "lang": lang, "name": lang, "kind": "speech",
+                "formats": [{"ext": "vtt", "data": subs.to_vtt(cues)}],
+            }
+        return self._describe(session)
 
     # Altyazı alma -------------------------------------------------------
     def _fetch_bytes(self, ydl: yt_dlp.YoutubeDL, url: str, headers: dict | None, delays=_FIRST_TRY_DELAYS) -> bytes:

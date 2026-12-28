@@ -78,11 +78,36 @@ jobs:
             sleep 1
           done
           pkill -f "altyazi-server --serve" || true
+      - name: Sesten altyazıyı sına (Intel)
+        run: |
+          say -v Samantha -o ses.aiff "Good morning everyone. The weather is beautiful today, and the children are playing in the garden."
+          afconvert -f m4af -d aac ses.aiff ses.m4a
+          server=$(ls -d src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app)/Contents/MacOS/altyazi-server
+          python3 tools/check_speech.py "$server" ses.m4a weather children garden
       - uses: actions/upload-artifact@v4
         with:
           name: macos
           path: dist/*_macos.dmg
           if-no-files-found: error
+
+  macos-arm64:
+    # Aynı .dmg Apple Silicon'da da açılıp denenir.
+    needs: macos
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos
+      - name: Sesten altyazıyı sına (Apple Silicon)
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/altyazi *_macos.dmg
+          cp -R /tmp/altyazi/*.app .
+          uname -m
+          say -v Samantha -o ses.aiff "Good morning everyone. The weather is beautiful today, and the children are playing in the garden."
+          afconvert -f m4af -d aac ses.aiff ses.m4a
+          python3 tools/check_speech.py "$(ls -d *.app)/Contents/MacOS/altyazi-server" ses.m4a weather children garden
 
   linux:
     # Eski bir Ubuntu'da derlenen paket daha yeni dağıtımlarda da çalışır.

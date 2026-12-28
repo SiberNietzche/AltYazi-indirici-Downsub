@@ -34,11 +34,18 @@ $triple = (& rustc -vV | Select-String '^host: ').ToString().Substring(6).Trim()
 Check 'rustc'
 
 # The engine is a console program so that its stdin pipe exists: it exits when the shell closes it.
+# Speech recognition (speech_worker.py) loads packages downloaded later. They need the Visual C++
+# runtime, which is not installed on every PC, and python3.dll, which PyInstaller leaves out.
+$pyhome = (& $py -c "import sys; print(sys.base_prefix)").Trim()
+Check 'python home'
 & $py -m PyInstaller --noconfirm --clean --onefile --console `
   --name altyazi-server `
   --distpath build\sidecar --workpath build\sidecar-work --specpath build `
   --paths src `
   --add-data "$PSScriptRoot\src\altyazi\web;altyazi\web" `
+  --add-binary "$pyhome\python3.dll;." `
+  --add-binary "$env:SystemRoot\System32\msvcp140.dll;." `
+  --add-binary "$env:SystemRoot\System32\vcruntime140_1.dll;." `
   --collect-all yt_dlp_ejs `
   --collect-submodules yt_dlp `
   run_app.py

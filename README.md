@@ -46,6 +46,9 @@ program içindeki **Kılavuz** sayfasındadır.
   dille her video çift dilli indirilir; listeden açılan bir video bağlantısında listenin tamamı
   tek düğmeyle açılır
 - YouTube bir makine çevirisini engellerse özgün altyazı Google Çeviri ile çevrilir
+- Altyazısı olmayan videolar için sesten altyazı oluşturma (isteğe bağlı): konuşma bilgisayarda
+  [faster-whisper](https://github.com/SYSTRAN/faster-whisper), Android'de
+  [whisper.cpp](https://github.com/ggml-org/whisper.cpp) ile cihazın kendisinde yazıya dökülür
 - Türkçe, Kürtçe (Kurmancî) ve İngilizce arayüz; program içinde adım adım kullanım kılavuzu
 - Beş açık ve dört koyu renk teması
 - Aranabilir dil listesi; dil adları Türkçe ve İngilizce arayüzde o dilde görünür,
@@ -60,6 +63,25 @@ program içindeki **Kılavuz** sayfasındadır.
 - Var olan dosyaların üzerine yazmama
 - Altyazı motoru (yt-dlp) internete bağlıyken kendiliğinden güncellenir
 - Programın yeni sürümü çıkınca uygulama içinde bildirim
+
+## Sesten altyazı oluşturma
+
+Videoda altyazı yoksa **Sesten altyazı oluştur** bölümü konuşmayı yazıya döker. Gereken dosyalar
+kurulum dosyasında yoktur; ilk kullanımda indirilir, SHA-256 özetleriyle doğrulanır ve ayar
+klasöründeki `speech` klasöründe saklanır. **Ayarlar**'dan silinebilir.
+
+| | Bileşenler | Hızlı | Dengeli | En doğru |
+|---|---|---|---|---|
+| Bilgisayar | yaklaşık 70-95 MB | 148 MB | 486 MB | 1,6 GB |
+| Android | uygulamanın içinde | 60 MB | 190 MB | yok |
+
+- Windows, Linux (x86_64) ve macOS'ta çalışır; Apple Silicon'da macOS 14, Intel Mac'te macOS 11 gerekir.
+- Android'de iş, ekran kapansa ya da başka uygulamaya geçilse de sürer; bu sırada bir bildirim görünür.
+  Hız telefona bağlıdır. "Hızlı" modelde, özellikle Türkçede, hatalar belirgin biçimde çoktur.
+- Canlı yayınlar ve 4 saatten uzun videolar desteklenmez. Kürtçe konuşma Whisper'ın tanıdığı diller
+  arasında değildir. Müzikte ve gürültülü seste hatalar çoğalır.
+- Bileşenlerin sürümleri `tools/make_speech_files.py` içinde sabittir; betik `src/altyazi/speech_files.py`
+  dosyasını üretir.
 
 ## Altyazı motorunun güncellenmesi
 
@@ -91,6 +113,9 @@ Kaynak siteler sık değiştiği için program, altyazıları alan yt-dlp'yi ken
     **Ayarlar**'dan kapatılabilir;
   - yeni sürüm bildirimi açıksa (varsayılan) günde en fazla bir kez GitHub (`api.github.com`):
     yalnızca programın son sürüm bilgisi istenir. **Ayarlar**'dan kapatılabilir;
+  - yalnızca sesten altyazı oluşturma kullanıldığında PyPI (`files.pythonhosted.org`) ve Hugging Face
+    (`huggingface.co` ve indirme sunucuları): bilgisayarda bileşenler ve model, Android'de yalnızca
+    model indirilir. Ses hiçbir yere gönderilmez;
   - yalnızca YouTube bir makine çevirisini engellediğinde Google Çeviri
     (`translate.googleapis.com`, `clients5.google.com`): çevrilecek altyazı metni gönderilir.
 - Arayüz ile motor aynı bilgisayarda, yalnızca `127.0.0.1` üzerinden ve her açılışta yeniden
@@ -104,6 +129,8 @@ Kaynak siteler sık değiştiği için program, altyazıları alan yt-dlp'yi ken
 ## Sınırlar
 
 - DRM ile korunan, ücretli veya oturum gerektiren içerikler indirilemez.
+- YouTube bazı ağları (çoğunlukla VPN) bot denetimiyle engeller. Program bu durumda altyazıları gömülü
+  oynatıcı üzerinden ister; o da olmazsa nedeni bildirir. Böyle bir ağda sesten altyazı oluşturulamaz.
 - Kaynak siteler istekleri sınırlayabilir. YouTube makine çevirilerini (Çeviriler sekmesi)
   çoğu zaman ilk istekte bile HTTP 429 ile geri çevirir; bu sık istekten değil YouTube'un
   çeviriye koyduğu kısıtlamadan kaynaklanır ve beklemek genellikle işe yaramaz. Program bu durumda
@@ -173,8 +200,9 @@ ilk açılış uyarısı kalkar. Mac simgesi (`src-tauri/icons/icon.icns`) `tool
 
 ### Android
 
-JDK 17+, Android SDK (platform 35) ve Python 3.11 gerekir. Python uygulamaya
-[Chaquopy](https://chaquo.com/chaquopy/) ile gömülür.
+JDK 17+, Android SDK (platform 35), NDK 29.0.14206865, CMake 3.31.6 ve Python 3.11 gerekir. Python uygulamaya
+[Chaquopy](https://chaquo.com/chaquopy/) ile gömülür. whisper.cpp'nin kaynak kodu ilk derlemede
+sabit sürümüyle indirilir, özeti doğrulanır ve üç işlemci türü için derlenir.
 
 ```bash
 cd android
@@ -222,6 +250,9 @@ aynı arayüz bir web görünümünde gösterilir.
 | `src/altyazi/updater.py` | yt-dlp'nin PyPI'den kendiliğinden güncellenmesi |
 | `src/altyazi/release.py` | Programın yeni sürümünün GitHub'dan denetlenip bildirilmesi |
 | `src/altyazi/translate.py` | Engellenen çeviriler için Google Çeviri yedeği |
+| `src/altyazi/speech.py` | Sesten altyazı: bileşenlerin indirilmesi, işin yürütülmesi, satırların kurulması |
+| `src/altyazi/speech_worker.py` | Bilgisayarda ses tanımanın çalıştığı ayrı süreç |
+| `src/altyazi/speech_files.py` | İndirilen bileşenlerin adresleri ve özetleri (betikle üretilir) |
 | `src/altyazi/library.py` | İndirilenler listesi, gizleme ve çöp kutusuna taşıma |
 | `src/altyazi/system.py` | İşletim sistemine bağlı işler: klasör yerleri, çöp kutusu, dosya yöneticisi |
 | `src/altyazi/server.py` | Yalnızca 127.0.0.1'e açık, anahtarlı yerel API |
@@ -229,10 +260,12 @@ aynı arayüz bir web görünümünde gösterilir.
 | `src/altyazi/android.py` | Motorun Android girişi |
 | `src-tauri/` | Tauri kabuğu (Windows, macOS, Linux): pencereyi ve klasör seçiciyi sağlar |
 | `android/` | Android uygulaması: web görünümü, pano ve "Paylaş" ile gelen bağlantılar |
+| `android/app/src/main/cpp/` | Android'de ses tanıma: whisper.cpp bağlantısı |
 | `src/altyazi/web/` | Arayüz (Vue 2, Vuetify 2, Vuex, vue-router, vue-i18n, axios) |
 | `src/altyazi/web/themes.js` | Renk temaları; yeni tema `server.py` içindeki `THEMES` kümesine de eklenir |
 | `src/altyazi/web/i18n.js` | Arayüz ve kılavuz metinleri (tr, ku, en) |
 | `tools/make_icon.py` | Program simgesini ve arayüzdeki amblem maskesini (`laurel.svg`) üretir |
+| `tools/check_speech.py` | Paketlenmiş motorda sesten altyazıyı baştan sona sınar |
 | `tests/` | Ağ gerektirmeyen birim testleri |
 
 Vue 2 ve vue-i18n 8 artık bakım almıyor. Arayüz yalnızca yerel dosyaları yükler ve katı
@@ -252,6 +285,12 @@ Program şu açık kaynak bileşenleri kullanır; her biri kendi lisansına tabi
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense) ve yt-dlp-ejs (Unlicense, MIT, ISC)
 - [Tauri](https://tauri.app) (MIT veya Apache-2.0)
 - [Chaquopy](https://chaquo.com/chaquopy/) (MIT) ve CPython (PSF lisansı); Android uygulamasında
+- [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT); Android uygulamasında. Modelleri de MIT
+  lisanslıdır ve ilk kullanımda indirilir
+- Bilgisayarda sesten altyazı kullanılırsa indirilenler: faster-whisper, CTranslate2 ve Whisper modelleri (MIT),
+  tokenizers (Apache-2.0), PyAV (BSD-3-Clause; içindeki FFmpeg kitaplıkları LGPL/GPL), NumPy (BSD-3-Clause),
+  tqdm (MPL-2.0 ve MIT)
+- Kısaltma denetimi fikri: [vlc-live-subs](https://github.com/erdemozkan/vlc-live-subs) (MIT)
 - Vue, Vuex, vue-router, vue-i18n, Vuetify, axios (MIT); `src/altyazi/web/vendor` altında
 - Material Icons yazı tipi (Apache-2.0); `src/altyazi/web/vendor/fonts` altında
 

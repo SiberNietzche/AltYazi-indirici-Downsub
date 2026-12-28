@@ -17,6 +17,7 @@ from . import __version__
 from . import release, system, updater
 from .engine import Engine, EngineError, JobManager
 from .library import Library
+from .speech import SpeechManager
 
 MAX_BODY = 5 * 1024 * 1024
 ALLOWED_FORMATS = {"srt", "vtt", "txt", "timed", "raw"}
@@ -95,6 +96,7 @@ class AppContext:
         self.library = Library(app_data_dir() / "files.json")
         self.jobs = JobManager(self.engine, on_saved=self.library.record_written)
         self.settings = Settings()
+        self.speech = SpeechManager(self.engine)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -272,6 +274,22 @@ class Handler(BaseHTTPRequestHandler):
     def _files_delete(self, body: dict) -> dict:
         return self.context.library.delete(self.context.settings.directory, self._paths(body))
 
+    def _speech(self, _body: dict) -> dict:
+        return self.context.speech.status()
+
+    def _speech_start(self, body: dict) -> dict:
+        language = str(body.get("language") or "").strip() or None
+        return self.context.speech.start(str(body.get("id", "")), str(body.get("model", "")), language)
+
+    def _speech_cancel(self, _body: dict) -> dict:
+        return self.context.speech.cancel()
+
+    def _speech_usage(self, _body: dict) -> dict:
+        return self.context.speech.usage()
+
+    def _speech_delete(self, _body: dict) -> dict:
+        return self.context.speech.delete()
+
     _ROUTES = {
         ("GET", "/api/settings"): _settings_get,
         ("POST", "/api/settings"): _settings_set,
@@ -287,6 +305,11 @@ class Handler(BaseHTTPRequestHandler):
         ("POST", "/api/playlist"): _playlist,
         ("POST", "/api/cancel"): _cancel,
         ("POST", "/api/reveal"): _reveal,
+        ("GET", "/api/speech"): _speech,
+        ("POST", "/api/speech/start"): _speech_start,
+        ("POST", "/api/speech/cancel"): _speech_cancel,
+        ("GET", "/api/speech/usage"): _speech_usage,
+        ("POST", "/api/speech/delete"): _speech_delete,
         ("GET", "/api/files"): _files,
         ("POST", "/api/files/hide"): _files_hide,
         ("POST", "/api/files/restore"): _files_restore,

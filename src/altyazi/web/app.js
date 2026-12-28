@@ -306,8 +306,152 @@
       </div>`,
   };
 
+  const megabytes = (bytes, locale) => (bytes >= 1e9
+    ? `${(bytes / 1e9).toLocaleString(locale, { maximumFractionDigits: 1 })} GB`
+    : `${Math.round(bytes / 1e6).toLocaleString(locale)} MB`);
+
+  /* Sesten altyazı oluşturma (cihazın kendisinde). İş sunucuda sürer; panel durumunu saniyede bir
+     sorar. Bitince video yeni "Sesten" iziyle güncellenir ve öteki diller gibi indirilir. */
+  const SpeechPanel = {
+    components: { Segmented },
+    props: { video: Object },
+    data() { return { info: null, open: !this.video.tracks.length, model: null, lang: '', timer: null, starting: false, startError: null }; },
+    computed: {
+      job() { return (this.info && this.info.job) || null; },
+      running() { return !!this.job && this.job.state === 'running'; },
+      mine() { return !!this.job && this.job.video === this.video.id; },
+      percent() { return this.job && this.job.total ? Math.min(1, this.job.done / this.job.total) : 0; },
+      progressText() {
+        const j = this.job;
+        const locale = this.$i18n.locale;
+        const step = this.$t(j.step === 'model' ? 'speech.step_model' : `speech.${j.step}`);
+        if (!j.total) return step;
+        const detail = j.step === 'transcribe'
+          ? `${formatDuration(j.done / 1000) || '00:00'} / ${formatDuration(j.total / 1000)}`
+          : `${megabytes(j.done, locale)} / ${megabytes(j.total, locale)}`;
+        return `${step} %${Math.floor(this.percent * 100)} (${detail})`;
+      },
+      models() {
+        return this.info.models.map((m) => ({ value: m.id, text: this.$t(`speech.model_${m.id}`) }));
+      },
+      // Seçilen model için indirilecek miktar; hepsi hazırsa 0.
+      downloadSize() {
+        const chosen = this.info.models.find((m) => m.id === this.model);
+        return this.info.packages + (!chosen || chosen.installed ? 0 : chosen.size);
+      },
+      downloadText() {
+        return this.downloadSize
+          ? this.$t('speech.willDownload', { size: megabytes(this.downloadSize, this.$i18n.locale) })
+          : this.$t('speech.ready');
+      },
+      languages() {
+        const locale = this.$i18n.locale;
+        const items = this.info.languages
+          .map((code) => ({ value: code, text: `${languageLabel({ lang: code, name: code }, locale, '')} (${code})` }))
+          .sort((a, b) => a.text.localeCompare(b.text, locale));
+        return [{ value: '', text: this.$t('speech.detect') }].concat(items);
+      },
+      failure() {
+        if (this.startError) return errorMessage(this.startError);
+        return this.mine && this.job.state === 'failed' ? errorMessage(this.job.error) : '';
+      },
+    },
+    created() { this.poll(); },
+    beforeDestroy() {
+      this.gone = true;
+      clearTimeout(this.timer);
+      if (this.running && this.mine) api.post('/speech/cancel', {}).catch(() => {}); // Video kaldırılırsa iş de durur
+    },
+    methods: {
+      async poll() {
+        clearTimeout(this.timer);
+        const before = this.running && this.mine;
+        try {
+          const { data } = await api.get('/speech');
+          if (this.gone) return;
+          this.info = data;
+          if (!this.model) this.model = data.default;
+        } catch (err) {
+          if (this.running) notifyError(err);
+          return;
+        }
+        if (this.running) this.timer = setTimeout(this.poll, 1000);
+        else if (before && this.job.state === 'finished') this.finish();
+      },
+      finish() {
+        this.open = false;
+        this.$store.commit('video', this.job.result);
+        this.$emit('ready');
+        notify(this.$t('speech.finished'));
+      },
+      async start() {
+        this.starting = true;
+        this.startError = null;
+        try {
+          const { data } = await api.post('/speech/start', { id: this.video.id, model: this.model, language: this.lang || '' });
+          if (this.gone) return;
+          this.info = data;
+          this.timer = setTimeout(this.poll, 500);
+        } catch (err) {
+          this.startError = errorInfo(err);
+        } finally {
+          this.starting = false;
+        }
+      },
+      async cancel() {
+        try {
+          await api.post('/speech/cancel', {});
+        } catch (err) {
+          notifyError(err);
+        }
+        this.poll();
+      },
+    },
+    template: `
+      <section v-if="info && info.supported" id="speech-panel" class="panel pad">
+        <div class="speech-head">
+          <v-icon aria-hidden="true">mic</v-icon>
+          <div class="fill">
+            <div class="section-title">{{ $t('speech.title') }}</div>
+            <div class="small muted">{{ $t('speech.sub') }}</div>
+          </div>
+          <v-btn v-if="!open && !running" id="speech-open" small @click="open = true">{{ $t('speech.open') }}</v-btn>
+        </div>
+        <div v-if="running" class="mt-3" role="status">
+          <div class="small">{{ mine ? progressText : $t('speech.other') }}</div>
+          <div class="progress-track"><div class="progress-bar" :style="{ transform: 'scaleX(' + percent + ')' }"></div></div>
+          <div class="actions">
+            <v-btn id="speech-cancel" outlined small class="btn-quiet" @click="cancel">
+              <v-icon left small aria-hidden="true">close</v-icon>{{ $t('playlist.cancel') }}
+            </v-btn>
+          </div>
+        </div>
+        <template v-else-if="open">
+          <div class="dual mt-4">
+            <div>
+              <label class="field-label" for="speech-lang">{{ $t('speech.lang') }}</label>
+              <v-autocomplete id="speech-lang" v-model="lang" :items="languages" dense outlined hide-details></v-autocomplete>
+            </div>
+            <div>
+              <span class="field-label">{{ $t('speech.model') }}</span>
+              <segmented v-model="model" :options="models" :label="$t('speech.model')"></segmented>
+            </div>
+          </div>
+          <p class="small muted mt-3 mb-0">{{ downloadText }} {{ $t('speech.hint') }}</p>
+          <div class="actions">
+            <v-btn id="speech-start" depressed color="primary" :loading="starting" @click="start">
+              <v-icon left small aria-hidden="true">mic</v-icon>{{ $t('speech.start') }}
+            </v-btn>
+          </div>
+        </template>
+        <div v-if="failure && !running" class="error-box" role="alert">
+          <v-icon aria-hidden="true">error_outline</v-icon><div class="fill break">{{ failure }}</div>
+        </div>
+      </section>`,
+  };
+
   const VideoResult = {
-    components: { Segmented, TrackRows, DualPanel },
+    components: { Segmented, TrackRows, DualPanel, SpeechPanel },
     props: { video: Object },
     data() { return { query: '', format: 'srt', tab: null, thumbFailed: false, refreshing: false }; },
     methods: {
@@ -339,7 +483,7 @@
         return this.tracks.filter((t) => `${t.label} ${t.name} ${t.lang}`.toLocaleLowerCase(locale).includes(term));
       },
       groups() {
-        return ['manual', 'auto', 'translated']
+        return ['manual', 'auto', 'translated', 'speech']
           .filter((kind) => this.tracks.some((t) => t.kind === kind))
           .map((kind) => ({ kind, tracks: this.filtered.filter((t) => t.kind === kind) }));
       },
@@ -398,6 +542,7 @@
             <div v-else class="note">{{ $t('home.noMatch') }}</div>
           </div>
         </section>
+        <speech-panel :video="video" @ready="tab = 'speech'"></speech-panel>
       </div>`,
   };
 
@@ -759,8 +904,9 @@
 
   const Settings = {
     components: { Segmented },
-    data() { return { folder: this.$store.state.settings.download_dir, update: null, checking: false }; },
+    data() { return { folder: this.$store.state.settings.download_dir, update: null, checking: false, speechSize: 0 }; },
     computed: {
+      speechSizeText() { return this.$t('speech.usage', { size: megabytes(this.speechSize, this.$i18n.locale) }); },
       settings() { return this.$store.state.settings; },
       autoUpdate: {
         get() { return this.settings.auto_update === false ? 'off' : 'on'; },
@@ -798,8 +944,24 @@
       locales() { return [{ value: 'tr', text: 'Türkçe' }, { value: 'ku', text: 'Kurdî' }, { value: 'en', text: 'English' }]; },
     },
     watch: { 'settings.download_dir'(value) { this.folder = value; } },
-    created() { this.loadUpdate(); },
+    created() { this.loadUpdate(); this.loadSpeech(); },
+    activated() { this.loadSpeech(); },
     methods: {
+      async loadSpeech() {
+        try {
+          this.speechSize = (await api.get('/speech/usage')).data.size;
+        } catch (err) {
+          this.speechSize = 0;
+        }
+      },
+      async deleteSpeech() {
+        try {
+          this.speechSize = (await api.post('/speech/delete', {})).data.size;
+          notify(this.$t('speech.deleted'));
+        } catch (err) {
+          notifyError(err);
+        }
+      },
       async loadUpdate() {
         try {
           this.update = (await api.get('/update')).data;
@@ -881,6 +1043,10 @@
           <div class="setting">
             <div class="setting-text"><div class="setting-name">{{ $t('appUpdate.setting') }}</div><div class="small muted">{{ $t('appUpdate.settingHint') }}</div></div>
             <segmented v-model="updateNotice" :options="onOff" :label="$t('appUpdate.setting')"></segmented>
+          </div>
+          <div v-if="speechSize" class="setting">
+            <div class="setting-text"><div class="setting-name">{{ $t('speech.files') }}</div><div class="small muted">{{ speechSizeText }}</div></div>
+            <v-btn id="speech-delete" outlined class="btn-quiet" @click="deleteSpeech">{{ $t('speech.delete') }}</v-btn>
           </div>
           <div class="setting">
             <div class="setting-text">
