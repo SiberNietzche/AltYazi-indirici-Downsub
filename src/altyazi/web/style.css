@@ -392,8 +392,12 @@ html.platform-android .mobile-only { display: block; }
   .pad { padding: 14px; }
   .url-row .v-input { flex-basis: 100%; }
   .url-row .v-btn { flex: 1 1 auto; }
-  .video { gap: 12px; }
   .thumb { flex-basis: 104px; width: 104px; }
+  /* Yenile düğmesi başlığın yanındaki dar sütuna sığmaz; görselin altında kartın tüm genişliğini kullanır */
+  .video { display: grid; grid-template-columns: 104px minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 0 12px; }
+  .video .break { display: contents; }
+  .video .thumb { grid-row: 1 / span 2; }
+  .video #refresh-list { grid-column: 1 / -1; justify-self: start; }
   .dual, .options { grid-template-columns: 1fr; }
   .rows { max-height: none; } /* İç içe kaydırma yerine sayfa kayar */
   .item-row { flex-wrap: wrap; padding: 8px 12px; }

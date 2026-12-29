@@ -93,7 +93,7 @@ jobs:
   macos-arm64:
     # Aynı .dmg Apple Silicon'da da açılıp denenir.
     needs: macos
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
